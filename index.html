@@ -52,12 +52,12 @@ document.getElementById("theme").onclick = () => { const d = document.documentEl
 const COMMANDER_EMAIL = "";
 const firebaseConfig = { apiKey:"AIzaSyCiZtgNMgntd7f9UIdhrgEm-7NAXSLFESE", authDomain:"pvhs-pt.firebaseapp.com", projectId:"pvhs-pt", appId:"1:37919425057:web:438577916f17cee5149960" };
 // Seconds into cadence.mp3 where judging starts and ends, and seconds per rep
-const START = 43, END = 343, BEAT = 1.2, SLACK = .4;
+const START = 1, END = 301, BEAT = 1.2, SLACK = .4;
 const NAMES = {push:"Push-ups", curl:"Curl-ups"};
 const $ = id => document.getElementById(id);
 const canvas = $("view"), ctx = canvas.getContext("2d"), draw = new DrawingUtils(ctx);
 const cam = document.createElement("video"); cam.playsInline = cam.muted = true;
-const audio = new Audio("cadence.mp3"); audio.preload = "auto";
+const audio = new Audio("cadence-scored.mp3"); audio.preload = "auto";
 let pose, stream, R, done = {}, files = [], text = "";
 const say = m => $("cue").textContent = m;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -189,7 +189,7 @@ function loop(now){
   // hold the cadence until the cadet has been lying in position for 1.5 seconds
   if(!R.playing){
     if(who && tilt(who.sides[0].s, who.sides[0].h) < 30) R.readyAt ??= now; else R.readyAt = null;
-    if(R.readyAt && now - R.readyAt > 1500){ R.playing = true; audio.currentTime = START - 1; audio.play().catch(e => say("Sound did not start: " + e.message)); }
+    if(R.readyAt && now - R.readyAt > 1500){ R.playing = true; audio.currentTime = 0; audio.play().catch(e => say("Sound did not start: " + e.message)); }
     return requestAnimationFrame(loop);
   }
   const t = audio.currentTime;
@@ -222,6 +222,9 @@ async function finish(why){
   R.on = false; $("stop").disabled = true; audio.pause(); stream.getTracks().forEach(t => t.stop());
   const r = R; say(why + " Making your timelapse…");
   done[r.kind] = r;
+  const line = x => `${NAMES[x.kind]}: ${x.reps} reps${x.lightning ? ` (+${x.lightning} lightning)` : ""}. Violations: ${x.viol.join("; ") || "none"}`;
+  $("summary").textContent = `${why}\n` + Object.values(done).map(line).join("\n");
+  $("results").hidden = false; $("send").hidden = !(done.push && done.curl);
   try{
     const f = await timelapse(r.kind, r.frames); files.push(f);
     $("videos").append(Object.assign(document.createElement("video"), {src:URL.createObjectURL(f), controls:true, playsInline:true}));
