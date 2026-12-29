@@ -9,7 +9,6 @@
 <input id="name" placeholder="Cadet name">
 <select id="first"><option value="push">Push-ups first</option><option value="curl">Curl-ups first</option></select>
 <label><input type="checkbox" id="ok"> I agree to be recorded and to share results with my team commander.</label><br>
-<label><input type="checkbox" id="practice"> Practice mode: counts right away, no MP3, no stopping, not saved</label><br>
 <button id="start">Start</button><button id="stop" disabled>I’m finished with this round</button>
 <h2 id="event"></h2><div id="count">0</div><div id="cue" aria-live="polite"></div>
 <canvas id="view" width="640" height="480"></canvas>
@@ -50,14 +49,13 @@ $("start").onclick = async () => {
     canvas.height = Math.round(640 * cam.videoHeight / cam.videoWidth);
     say("Loading the form checker…"); pose ??= await loadPose();
     $("event").textContent = NAMES[kind]; $("count").textContent = 0;
-    if(!$("practice").checked) await audio.play();
   }catch(e){
     stream?.getTracks().forEach(t => t.stop());
     $("start").disabled = false;
     return say(`Could not start: ${e.name}: ${e.message}`);
   }
-  R = {practice:$("practice").checked, kind, reps:0, lightning:0, viol:[], state:"ready", last:null, bad:0, spoiled:false, frames:[], snap:0, baseHip:null, lightAt:0, on:true};
-  $("stop").disabled = false; say(R.practice ? "Practice: do a rep." : "Listen to the instructions.");
+  R = {kind, reps:0, lightning:0, viol:[], state:"ready", last:null, bad:0, spoiled:false, frames:[], snap:0, baseHip:null, lightAt:0, on:true};
+  $("stop").disabled = false; say("Get in the start position. The cadence starts once the camera sees you there.");
   requestAnimationFrame(loop);
 };
 
@@ -103,7 +101,6 @@ function check(kind, {p, sides}){
 }
 
 function violate(why){
-  if(R.practice){ R.spoiled = true; return say("Would be a violation: " + why); }
   R.viol.push(why); R.spoiled = true;
   if(R.viol.length >= 2) return finish(`Stopped. Second violation: ${why}.`);
   say(`Warning: ${why}. One more ends the round.`);
@@ -111,7 +108,7 @@ function violate(why){
 
 function judge(c, t){
   const lightning = R.lightAt > 0;
-  if(!lightning && !R.practice && t < START) return say(`Get in position. Counting starts in ${Math.ceil(START-t)} seconds.`);
+  if(!lightning && t < START) return say(`Get in position. Counting starts in ${Math.ceil(START-t)} seconds.`);
   R.bad = c.faults.length ? R.bad+1 : 0;
   if(R.bad > 7 && !R.spoiled){
     if(lightning) return finish("Lightning round over: " + c.faults[0] + ".");
@@ -126,13 +123,13 @@ function judge(c, t){
     else if(R.kind === "push" && c.target && R.dipped){ R.dipped = false; violate("Upper arms did not reach parallel"); }
     else if(R.kind === "push" && c.left) R.dipped = true;
   }
-  if(R.on && !R.practice && !lightning && t - (R.last ?? START) > (R.last === null ? 5 : 2*BEAT+SLACK)){ R.last = t; violate("Resting or behind cadence"); }
+  if(R.on && !lightning && t - (R.last ?? START) > (R.last === null ? 5 : 2*BEAT+SLACK)){ R.last = t; violate("Resting or behind cadence"); }
 }
 
 function reached(t){
   R.state = "top"; R.dipped = false;
   if(R.lightAt){ R.lightning++; $("count").textContent = R.lightning; return; }
-  const off = !R.practice && R.last !== null && Math.abs(t-R.last-BEAT) > SLACK;
+  const off = R.last !== null && Math.abs(t-R.last-BEAT) > SLACK;
   R.last = t;
   if(off && !R.spoiled) return violate("Out of cadence");
   if(!R.spoiled){ $("count").textContent = ++R.reps; say(R.viol.length ? "Counting. You have used your warning." : "Good rep."); }
@@ -151,10 +148,16 @@ function loop(now){
   const people = found.map(read).filter(x => x.sides.length);
   const score = x => R.kind === "push" ? tilt(x.sides[0].s, x.sides[0].h) : dist(x.sides[0].w, x.sides[0].s)/dist(x.sides[0].s, x.sides[0].h);
   const who = people.sort((a,b) => score(a)-score(b))[0];
+  // hold the cadence until the cadet has been lying in position for 1.5 seconds
+  if(!R.playing){
+    if(who && tilt(who.sides[0].s, who.sides[0].h) < 30) R.readyAt ??= now; else R.readyAt = null;
+    if(R.readyAt && now - R.readyAt > 1500){ R.playing = true; audio.currentTime = START - 1; audio.play().catch(e => say("Sound did not start: " + e.message)); }
+    return requestAnimationFrame(loop);
+  }
   const t = audio.currentTime;
-  if(who) judge(check(R.kind, who), t); else { say("Move so your whole body is visible."); if(!R.practice && t > START && !R.lightAt && t-(R.last ?? START) > 5){ R.last = t; violate("Resting or not visible"); } }
+  if(who) judge(check(R.kind, who), t); else { say("Move so your whole body is visible."); if(t > START && !R.lightAt && t-(R.last ?? START) > 5){ R.last = t; violate("Resting or not visible"); } }
   if(!R.on) return;
-  if(!R.practice && !R.lightAt && t >= END){
+  if(!R.lightAt && t >= END){
     if(R.kind === "curl" && R.reps >= 250){ R.lightAt = now; R.state = "rest"; R.spoiled = false; audio.pause(); $("count").textContent = 0; say("Lightning round: 1 minute, as many as you can."); }
     else return finish("Time.");
   }
@@ -178,7 +181,6 @@ const advice = (name, n) => `${name}: 3 days a week, 4 sets of ${Math.max(5, Mat
 async function finish(why){
   if(!R.on) return;
   R.on = false; $("stop").disabled = true; audio.pause(); stream.getTracks().forEach(t => t.stop());
-  if(R.practice){ $("start").disabled = false; return say(`Practice over: ${R.reps} good reps.`); }
   const r = R; say(why + " Making your timelapse…");
   done[r.kind] = r;
   try{
