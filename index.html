@@ -1,7 +1,37 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PT team cadence check</title>
-<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&family=Source+Sans+3:wght@400;700&display=swap" rel="stylesheet">
-<style>body{margin:0;background:#0b2545;color:#fff;font:17px/1.45 "Source Sans 3",sans-serif}main{max-width:720px;margin:auto;padding:16px}h1,#count{font-family:"Big Shoulders Display",sans-serif;margin:0}#count{font-size:7rem;line-height:1;color:#f2c14e}input,select{box-sizing:border-box;width:100%;padding:10px;margin:4px 0;font:inherit}input[type=checkbox]{width:auto}button{font:700 1rem "Source Sans 3",sans-serif;background:#f2c14e;color:#0b2545;border:0;padding:12px 18px;margin:6px 6px 6px 0}button:disabled{opacity:.4}canvas,video{width:100%;margin:10px 0}#cue{font-size:1.5rem;font-weight:700;min-height:2em}table{width:100%;border-collapse:collapse}td{padding:6px;border-bottom:1px solid #fff3}[hidden]{display:none!important}</style></head><body><main>
-<h1>PT team cadence check</h1>
+<link href="https://fonts.googleapis.com/css2?family=Anton&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0d0b0f;--card:#171418;--input:#100e11;--line:#392d34;--text:#fff4e0;--muted:#bcb0b2;--accent:#ec334c;--action:#bb1d3b;--hover:#ce2141;--ink:#fff8ed;--rule:#83142d;--display:Anton,Impact,"Arial Narrow",sans-serif;--label:Bahnschrift,"Segoe UI",sans-serif}
+html[data-theme="light"]{color-scheme:light;--bg:#f6efe5;--card:#fffbf4;--input:#fffdf8;--line:#d7cac1;--text:#191116;--muted:#69585e;--accent:#bb1839;--action:#aa1433;--hover:#8b1331;--ink:#fff9ea;--rule:#9e1733}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.45 "Segoe UI",system-ui,sans-serif}
+.mast{border-bottom:1px solid var(--line)}
+.mast div,main{width:min(92%,860px);margin:auto}
+.mast div{display:flex;align-items:center;justify-content:space-between;height:66px}
+.wordmark{font:24px/1 var(--display);text-transform:uppercase}.wordmark span,h1 span{color:var(--accent)}
+main{padding-bottom:40px}
+.cover{position:relative;padding:36px 0 26px;border-bottom:2px solid var(--rule);margin-bottom:18px;background:linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/38px 38px,linear-gradient(var(--line) 1px,transparent 1px) 0 0/38px 38px}
+.cover::after{content:"";position:absolute;right:0;bottom:14px;width:34%;height:46px;background:repeating-linear-gradient(-32deg,#ce1533 0 14px,transparent 14px 23px)}
+.kicker{font:600 13px var(--label);letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);margin:0}
+h1,h2,#count{font-family:var(--display);font-weight:400;text-transform:uppercase}
+h1{font-size:clamp(60px,12vw,120px);line-height:1.02;margin:12px 0 0}h1 span{display:block}
+h2{font-size:30px;margin:22px 0 10px;letter-spacing:.5px}
+#count{font-size:8rem;line-height:1.05;color:var(--accent)}
+input,select{width:100%;padding:12px;margin:5px 0;font:inherit;background:var(--input);color:var(--text);border:1px solid var(--line);border-radius:3px}
+input[type=checkbox]{width:auto;accent-color:var(--accent)}
+button{font:600 16px var(--label);min-height:49px;padding:0 23px;margin:8px 8px 8px 0;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:3px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+#start,#signin,#send{background:var(--action);border-color:var(--action);color:var(--ink)}
+#start:hover,#signin:hover,#send:hover{background:var(--hover)}
+button:disabled{opacity:.4}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+canvas,video{width:100%;margin:10px 0;border:1px solid var(--line);border-radius:3px;background:var(--card)}
+#cue{font:600 1.4rem var(--label);min-height:2em}
+table{width:100%;border-collapse:collapse;background:var(--card)}td{padding:10px;border-bottom:1px solid var(--line)}
+tr:first-child td{font:600 13px var(--label);letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+[hidden]{display:none!important}
+</style></head><body><header class="mast"><div><span class="wordmark">PT <span>Team</span></span><button id="theme" type="button">Light / Dark</button></div></header><main>
+<div class="cover"><p class="kicker">NJROTC / PT Team</p><h1>Cadence <span>Check</span></h1></div>
 <section id="login" hidden><input id="user" placeholder="Username" autocomplete="username"><input type="password" id="pass" placeholder="Password (6+ characters)"><button id="signin">Sign in</button><button id="signup">Create account</button></section>
 <p id="who"></p><button id="signout" hidden>Sign out</button>
 <div id="app">
@@ -18,6 +48,7 @@
 </div></main>
 <script type="module">
 import {PoseLandmarker, FilesetResolver, DrawingUtils} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+document.getElementById("theme").onclick = () => { const d = document.documentElement.dataset; d.theme = d.theme === "light" ? "" : "light"; };
 const COMMANDER_EMAIL = "";
 const firebaseConfig = { apiKey:"AIzaSyCiZtgNMgntd7f9UIdhrgEm-7NAXSLFESE", authDomain:"pvhs-pt.firebaseapp.com", projectId:"pvhs-pt", appId:"1:37919425057:web:438577916f17cee5149960" };
 // Seconds into cadence.mp3 where judging starts and ends, and seconds per rep
@@ -33,7 +64,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function loadPose(){
   const f = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
-  return PoseLandmarker.createFromOptions(f, {baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"}, runningMode:"VIDEO", numPoses:2});
+  return PoseLandmarker.createFromOptions(f, {baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"}, runningMode:"VIDEO", numPoses:1});
 }
 
 $("start").onclick = async () => {
@@ -47,7 +78,7 @@ $("start").onclick = async () => {
     stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"}, audio:false});
     cam.srcObject = stream; await cam.play();
     canvas.height = Math.round(640 * cam.videoHeight / cam.videoWidth);
-    say("Loading the form checker…"); pose ??= await loadPose();
+    say("Loading the form checker…"); pose ??= await loadPose(); await pose.setOptions({numPoses: kind === "curl" ? 2 : 1});
     $("event").textContent = NAMES[kind]; $("count").textContent = 0;
   }catch(e){
     stream?.getTracks().forEach(t => t.stop());
@@ -66,31 +97,38 @@ function angle(a,b,c){ const d = Math.abs(Math.atan2(c.y-b.y,c.x-b.x)-Math.atan2
 // Reads both sides of the body and uses every side the camera can see
 function read(m){
   const p = m.map(q => ({x:q.x*canvas.width, y:q.y*canvas.height, v:q.visibility}));
-  const sides = [0,1].map(i => {
+  const both = [0,1].map(i => {
     const [ear,s,e,w,index,h,k,a] = [7,11,13,15,19,23,25,27].map(n => p[n+i]);
-    return {ear,s,e,w,index,h,k,a, seen:[s,e,h,k].every(q => q.v > .5)};
-  }).filter(x => x.seen);
+    return {ear,s,e,w,index,h,k,a, score:(s.v+e.v+w.v+h.v+k.v)/5};
+  }).sort((x,y) => y.score - x.score);
+  const sides = both[0].score > .4 ? [both[0]] : [];
   return {p, sides};
+}
+
+function smooth(who){
+  const q = R.prev, torso = q && dist(q.p[11], q.p[23]);
+  if(q && dist(who.p[11], q.p[11]) < .5*torso) who.p.forEach((pt,i) => { pt.x = (pt.x + q.p[i].x)/2; pt.y = (pt.y + q.p[i].y)/2; });
+  R.prev = who; return who;
 }
 
 function check(kind, {p, sides}){
   const all = f => sides.every(f), any = f => sides.some(f);
   const faults = [];
   if(kind === "push"){
-    if(any(x => angle(x.s,x.h,x.k) < 155 || (x.a.v > .5 && angle(x.h,x.k,x.a) < 150))) faults.push("Keep legs and torso in a straight line");
-    if(any(x => x.ear.v > .5 && angle(x.ear,x.s,x.h) < 135)) faults.push("Keep your head in line");
+    if(any(x => angle(x.s,x.h,x.k) < 148 || (x.a.v > .5 && angle(x.h,x.k,x.a) < 142))) faults.push("Keep legs and torso in a straight line");
+    if(any(x => x.ear.v > .5 && angle(x.ear,x.s,x.h) < 120)) faults.push("Keep your head in line");
     const elbow = sides.reduce((t,x) => t + angle(x.s,x.e,x.w), 0) / sides.length;
     const reach = sides.reduce((t,x) => t + Math.abs(x.w.x-x.s.x)/dist(x.s,x.e), 0) / sides.length;
     const up = elbow > 150 && reach < .7;
-    const down = elbow < 110 && sides.reduce((t,x) => t + tilt(x.s,x.e), 0) / sides.length < 25;
+    const down = elbow < 105 && tilt(sides[0].s, sides[0].e) < 35;
     if(up && any(x => x.index.v > .6 && (x.index.x-x.w.x)*(p[0].x-x.h.x) < 0)) faults.push("Point your fingers forward");
-    return {target:up, rest:down, left:elbow < 140, faults};
+    return {target:up, rest:down, left:elbow < 135, faults};
   }
-  const down = all(x => tilt(x.s,x.h) < 22);
+  const down = all(x => tilt(x.s,x.h) < 28);
   const touch = any(x => {
     const dx = x.k.x-x.h.x, dy = x.k.y-x.h.y, len = dx*dx+dy*dy;
     const t = ((x.e.x-x.h.x)*dx + (x.e.y-x.h.y)*dy) / len;
-    return t >= .45 && dist(x.e, {x:x.h.x+t*dx, y:x.h.y+t*dy}) < .3*Math.sqrt(len);
+    return t >= .4 && dist(x.e, {x:x.h.x+t*dx, y:x.h.y+t*dy}) < .35*Math.sqrt(len);
   });
   if(any(x => x.w.v > .5 && Math.min(dist(x.w,p[11]), dist(x.w,p[12])) > .5*dist(x.s,x.h))) faults.push("Keep your hands on your shoulders");
   if(any(x => x.a.v > .5 && angle(x.h,x.k,x.a) > 145)) faults.push("Keep your knees bent");
@@ -110,7 +148,7 @@ function judge(c, t){
   const lightning = R.lightAt > 0;
   if(!lightning && t < START) return say(`Get in position. Counting starts in ${Math.ceil(START-t)} seconds.`);
   R.bad = c.faults.length ? R.bad+1 : 0;
-  if(R.bad > 7 && !R.spoiled){
+  if(R.bad > 15 && !R.spoiled){
     if(lightning) return finish("Lightning round over: " + c.faults[0] + ".");
     violate(c.faults[0]); if(!R.on) return;
   }
@@ -155,7 +193,8 @@ function loop(now){
     return requestAnimationFrame(loop);
   }
   const t = audio.currentTime;
-  if(who) judge(check(R.kind, who), t); else { say("Move so your whole body is visible."); if(t > START && !R.lightAt && t-(R.last ?? START) > 5){ R.last = t; violate("Resting or not visible"); } }
+  if(who) judge(check(R.kind, R.kind === "curl" ? smooth(who) : who), t),
+    ctx.fillStyle = "#fff", ctx.font = "24px sans-serif", ctx.fillText(`Elbow ${Math.round(angle(who.sides[0].s,who.sides[0].e,who.sides[0].w))}°  ${R.state}`, 12, 30); else { say("Move so your whole body is visible."); if(t > START && !R.lightAt && t-(R.last ?? START) > 5){ R.last = t; violate("Resting or not visible"); } }
   if(!R.on) return;
   if(!R.lightAt && t >= END){
     if(R.kind === "curl" && R.reps >= 250){ R.lightAt = now; R.state = "rest"; R.spoiled = false; audio.pause(); $("count").textContent = 0; say("Lightning round: 1 minute, as many as you can."); }
