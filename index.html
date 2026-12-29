@@ -1,0 +1,246 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PT team cadence check</title>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&family=Source+Sans+3:wght@400;700&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#0b2545;color:#fff;font:17px/1.45 "Source Sans 3",sans-serif}main{max-width:720px;margin:auto;padding:16px}h1,#count{font-family:"Big Shoulders Display",sans-serif;margin:0}#count{font-size:7rem;line-height:1;color:#f2c14e}input,select{box-sizing:border-box;width:100%;padding:10px;margin:4px 0;font:inherit}input[type=checkbox]{width:auto}button{font:700 1rem "Source Sans 3",sans-serif;background:#f2c14e;color:#0b2545;border:0;padding:12px 18px;margin:6px 6px 6px 0}button:disabled{opacity:.4}canvas,video{width:100%;margin:10px 0}#cue{font-size:1.5rem;font-weight:700;min-height:2em}table{width:100%;border-collapse:collapse}td{padding:6px;border-bottom:1px solid #fff3}[hidden]{display:none!important}</style></head><body><main>
+<h1>PT team cadence check</h1>
+<section id="login" hidden><input id="user" placeholder="Username" autocomplete="username"><input type="password" id="pass" placeholder="Password (6+ characters)"><button id="signin">Sign in</button><button id="signup">Create account</button></section>
+<p id="who"></p><button id="signout" hidden>Sign out</button>
+<div id="app">
+<p>Side view, whole body in frame, turn your sound up. You must finish both events.</p>
+<input id="name" placeholder="Cadet name">
+<select id="first"><option value="push">Push-ups first</option><option value="curl">Curl-ups first</option></select>
+<label><input type="checkbox" id="ok"> I agree to be recorded and to share results with my team commander.</label><br>
+<button id="start">Start</button><button id="stop" disabled>I’m finished with this round</button>
+<h2 id="event"></h2><div id="count">0</div><div id="cue" aria-live="polite"></div>
+<canvas id="view" width="640" height="480"></canvas>
+<section id="results" hidden><h2>Results</h2><p id="summary" style="white-space:pre-line"></p><div id="videos"></div><button id="send">Send to commander</button></section>
+<section id="progress" hidden><h2>Your progress</h2><table id="mine"></table></section>
+<section id="team" hidden><h2>Team</h2><button id="csv">Download team data</button><table id="board"></table></section>
+</div></main>
+<script type="module">
+import {PoseLandmarker, FilesetResolver, DrawingUtils} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+const COMMANDER_EMAIL = "";
+const firebaseConfig = { apiKey:"", authDomain:"", projectId:"", appId:"" };
+// Seconds into cadence.mp3 where judging starts and ends, and seconds per rep
+const START = 43, END = 343, BEAT = 1.2, SLACK = .4;
+const NAMES = {push:"Push-ups", curl:"Curl-ups"};
+const $ = id => document.getElementById(id);
+const canvas = $("view"), ctx = canvas.getContext("2d"), draw = new DrawingUtils(ctx);
+const cam = document.createElement("video"); cam.playsInline = cam.muted = true;
+const audio = new Audio("cadence.mp3"); audio.preload = "auto";
+let pose, stream, R, done = {}, files = [], text = "";
+const say = m => $("cue").textContent = m;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function loadPose(){
+  const f = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  return PoseLandmarker.createFromOptions(f, {baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"}, runningMode:"VIDEO", numPoses:2});
+}
+
+$("start").onclick = async () => {
+  if(!$("name").value.trim() || !$("ok").checked) return say("Enter your name and check the box first.");
+  if(done.push && done.curl){ done = {}; files = []; $("videos").replaceChildren(); }
+  const kind = done.push ? "curl" : done.curl ? "push" : $("first").value;
+  $("start").disabled = $("first").disabled = true; $("results").hidden = true;
+  audio.muted = true; const unlock = audio.play(); // lets phones play it after the countdown
+  try{
+    await unlock; audio.pause(); audio.currentTime = 0; audio.muted = false;
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"}, audio:false});
+    cam.srcObject = stream; await cam.play();
+    canvas.height = Math.round(640 * cam.videoHeight / cam.videoWidth);
+    say("Loading the form checker…"); pose ??= await loadPose();
+    $("event").textContent = NAMES[kind]; $("count").textContent = 0;
+    for(const n of [3,2,1]){ say(String(n)); await sleep(1000); }
+    await audio.play();
+  }catch(e){
+    stream?.getTracks().forEach(t => t.stop());
+    $("start").disabled = false;
+    return say(`Could not start: ${e.name}: ${e.message}`);
+  }
+  R = {kind, reps:0, lightning:0, viol:[], state:"ready", last:null, bad:0, spoiled:false, frames:[], snap:0, baseHip:null, lightAt:0, on:true};
+  $("stop").disabled = false; say("Listen to the instructions and get in position.");
+  requestAnimationFrame(loop);
+};
+
+const tilt = (a,b) => Math.atan2(Math.abs(b.y-a.y), Math.abs(b.x-a.x))*180/Math.PI;
+const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+function angle(a,b,c){ const d = Math.abs(Math.atan2(c.y-b.y,c.x-b.x)-Math.atan2(a.y-b.y,a.x-b.x))*180/Math.PI; return d>180 ? 360-d : d; }
+
+// Reads both sides of the body and uses every side the camera can see
+function read(m){
+  const p = m.map(q => ({x:q.x*canvas.width, y:q.y*canvas.height, v:q.visibility}));
+  const sides = [0,1].map(i => {
+    const [ear,s,e,w,index,h,k,a] = [7,11,13,15,19,23,25,27].map(n => p[n+i]);
+    return {ear,s,e,w,index,h,k,a, seen:[s,e,h,k].every(q => q.v > .5)};
+  }).filter(x => x.seen);
+  return {p, sides};
+}
+
+function check(kind, {p, sides}){
+  const all = f => sides.every(f), any = f => sides.some(f);
+  const faults = [];
+  if(kind === "push"){
+    if(any(x => angle(x.s,x.h,x.k) < 155 || (x.a.v > .5 && angle(x.h,x.k,x.a) < 150))) faults.push("Keep legs and torso in a straight line");
+    if(any(x => x.ear.v > .5 && angle(x.ear,x.s,x.h) < 135)) faults.push("Keep your head in line");
+    const elbow = sides.reduce((t,x) => t + angle(x.s,x.e,x.w), 0) / sides.length;
+    const up = all(x => angle(x.s,x.e,x.w) > 153 && Math.abs(x.w.x-x.s.x) < .7*dist(x.s,x.e));
+    const down = elbow < 110 && all(x => tilt(x.s,x.e) < 25);
+    if(up && any(x => x.index.v > .6 && (x.index.x-x.w.x)*(p[0].x-x.h.x) < 0)) faults.push("Point your fingers forward");
+    return {target:up, rest:down, left:elbow < 140, faults};
+  }
+  const down = all(x => tilt(x.s,x.h) < 22);
+  const touch = any(x => {
+    const dx = x.k.x-x.h.x, dy = x.k.y-x.h.y, len = dx*dx+dy*dy;
+    const t = ((x.e.x-x.h.x)*dx + (x.e.y-x.h.y)*dy) / len;
+    return t >= .45 && dist(x.e, {x:x.h.x+t*dx, y:x.h.y+t*dy}) < .3*Math.sqrt(len);
+  });
+  if(any(x => x.w.v > .5 && Math.min(dist(x.w,p[11]), dist(x.w,p[12])) > .5*dist(x.s,x.h))) faults.push("Keep your hands on your shoulders");
+  if(any(x => x.a.v > .5 && angle(x.h,x.k,x.a) > 145)) faults.push("Keep your knees bent");
+  const hip = sides[0].h.y, torso = dist(sides[0].s, sides[0].h);
+  if(down && R.baseHip === null) R.baseHip = hip;
+  if(R.baseHip !== null && R.baseHip-hip > .18*torso) faults.push("Keep your butt on the deck");
+  return {target:touch, rest:down, left:!down && any(x => tilt(x.s,x.h) > 35), faults};
+}
+
+function violate(why){
+  R.viol.push(why); R.spoiled = true;
+  if(R.viol.length >= 2) return finish(`Stopped. Second violation: ${why}.`);
+  say(`Warning: ${why}. One more ends the round.`);
+}
+
+function judge(c, t){
+  const lightning = R.lightAt > 0;
+  if(!lightning && t < START) return;
+  R.bad = c.faults.length ? R.bad+1 : 0;
+  if(R.bad > 7 && !R.spoiled){
+    if(lightning) return finish("Lightning round over: " + c.faults[0] + ".");
+    violate(c.faults[0]); if(!R.on) return;
+  }
+  // push-ups start flat on the deck, curl-ups start with shoulders down
+  if(R.state === "ready"){ if(c.rest || (R.kind === "push" && !c.target)) R.state = "rest"; }
+  else if(R.state === "rest"){ if(c.left) R.state = "moving"; if(c.target && R.kind === "push") reached(t); }
+  else if(R.state === "moving"){ if(c.target) reached(t); else if(c.rest && R.kind === "curl"){ violate("Elbows did not reach mid-thigh"); R.state = "rest"; } }
+  else if(R.state === "top"){
+    if(c.rest){ R.state = "rest"; R.spoiled = false; }
+    else if(R.kind === "push" && c.target && R.dipped){ R.dipped = false; violate("Upper arms did not reach parallel"); }
+    else if(R.kind === "push" && c.left) R.dipped = true;
+  }
+  if(R.on && !lightning && t - (R.last ?? START) > (R.last === null ? 5 : 2*BEAT+SLACK)){ R.last = t; violate("Resting or behind cadence"); }
+}
+
+function reached(t){
+  R.state = "top"; R.dipped = false;
+  if(R.lightAt){ R.lightning++; $("count").textContent = R.lightning; return; }
+  const off = R.last !== null && Math.abs(t-R.last-BEAT) > SLACK;
+  R.last = t;
+  if(off && !R.spoiled) return violate("Out of cadence");
+  if(!R.spoiled){ $("count").textContent = ++R.reps; say(R.viol.length ? "Counting. You have used your warning." : "Good rep."); }
+  if(R.kind === "push") R.spoiled = false;
+}
+
+function loop(now){
+  if(!R.on) return;
+  ctx.drawImage(cam,0,0,canvas.width,canvas.height);
+  const found = pose.detectForVideo(cam, now).landmarks;
+  for(const m of found){
+    draw.drawConnectors(m, PoseLandmarker.POSE_CONNECTIONS, {color:"#f2c14e", lineWidth:3});
+    draw.drawLandmarks(m, {color:"#fff", radius:3});
+  }
+  // A partner holding feet may be in frame: judge the person who is lying most like a competitor
+  const people = found.map(read).filter(x => x.sides.length);
+  const score = x => R.kind === "push" ? tilt(x.sides[0].s, x.sides[0].h) : dist(x.sides[0].w, x.sides[0].s)/dist(x.sides[0].s, x.sides[0].h);
+  const who = people.sort((a,b) => score(a)-score(b))[0];
+  const t = audio.currentTime;
+  if(who) judge(check(R.kind, who), t); else { say("Move so your whole body is visible."); if(t > START && !R.lightAt && t-(R.last ?? START) > 5){ R.last = t; violate("Resting or not visible"); } }
+  if(!R.on) return;
+  if(!R.lightAt && t >= END){
+    if(R.kind === "curl" && R.reps >= 250){ R.lightAt = now; R.state = "rest"; R.spoiled = false; audio.pause(); $("count").textContent = 0; say("Lightning round: 1 minute, as many as you can."); }
+    else return finish("Time.");
+  }
+  if(R.lightAt && now - R.lightAt > 60000) return finish("Lightning round over.");
+  if(now - R.snap > 250){ R.snap = now; const list = R.frames; canvas.toBlob(b => b && list.push(b), "image/jpeg", .6); }
+  requestAnimationFrame(loop);
+}
+
+async function timelapse(kind, frames){
+  const type = MediaRecorder.isTypeSupported("video/mp4") ? "video/mp4" : "video/webm";
+  const rec = new MediaRecorder(canvas.captureStream(30), {mimeType:type}), chunks = [];
+  rec.ondataavailable = e => chunks.push(e.data);
+  const stopped = new Promise(r => rec.onstop = r); rec.start();
+  for(const b of frames){ const img = await createImageBitmap(b); ctx.drawImage(img,0,0); img.close(); await sleep(33); }
+  rec.stop(); await stopped;
+  return new File(chunks, `${kind}-ups.${type.split("/")[1]}`, {type});
+}
+
+const advice = (name, n) => `${name}: 3 days a week, 4 sets of ${Math.max(5, Math.round(n*.5))} at cadence, and add 2 per set each week.`;
+
+async function finish(why){
+  if(!R.on) return;
+  R.on = false; $("stop").disabled = true; audio.pause(); stream.getTracks().forEach(t => t.stop());
+  const r = R; say(why + " Making your timelapse…");
+  done[r.kind] = r;
+  try{
+    const f = await timelapse(r.kind, r.frames); files.push(f);
+    $("videos").append(Object.assign(document.createElement("video"), {src:URL.createObjectURL(f), controls:true, playsInline:true}));
+  }catch(e){ console.error(e); }
+  $("start").disabled = false;
+  if(!(done.push && done.curl)){ const next = done.push ? "curl-ups" : "push-ups"; $("start").textContent = `Start ${next}`; return say(`${why} Rest, then start ${next}.`); }
+  const {push, curl} = done;
+  text = `Cadet: ${$("name").value.trim()}\nDate: ${new Date().toLocaleDateString()}\n` +
+    [push, curl].map(x => `${NAMES[x.kind]}: ${x.reps}${x.lightning ? ` (+${x.lightning} lightning)` : ""}. Violations: ${x.viol.join("; ") || "none"}`).join("\n") +
+    `\n\nPlan\n${advice("Push-ups", push.reps)}\n${advice("Curl-ups", curl.reps)}`;
+  $("summary").textContent = text; $("results").hidden = false;
+  $("start").textContent = "Start again"; $("first").disabled = false; say("Both events done.");
+  await save();
+}
+$("stop").onclick = () => finish("Round finished.");
+
+$("send").onclick = async () => {
+  if(files.length && navigator.canShare?.({files})){ try{ await navigator.share({title:"PT results", text, files}); }catch(e){} return; }
+  files.forEach(f => Object.assign(document.createElement("a"), {href:URL.createObjectURL(f), download:f.name}).click());
+  location.href = `mailto:${COMMANDER_EMAIL}?subject=PT results&body=${encodeURIComponent(text + "\n\n(Attach the downloaded videos.)")}`;
+};
+
+let fb, auth, db, user, teamRows = [];
+async function save(){
+  if(!user) return;
+  try{ await fb.addDoc(fb.collection(db,"sets"), {uid:user.uid, name:$("name").value.trim(), push:done.push.reps, curl:done.curl.reps, at:Date.now()}); await refresh(); say("Results saved."); }
+  catch(e){ say("Not saved: " + e.message); }
+}
+function table(el, rows){ el.replaceChildren(...rows.map(cells => { const tr = document.createElement("tr"); tr.append(...cells.map(c => Object.assign(document.createElement("td"), {textContent:c}))); return tr; })); }
+const day = t => new Date(t).toLocaleDateString();
+const load = async q => (await fb.getDocs(q)).docs.map(d => d.data()).sort((a,b) => b.at-a.at);
+async function refresh(){
+  const all = fb.collection(db,"sets");
+  const mine = await load(fb.query(all, fb.where("uid","==",user.uid)));
+  $("progress").hidden = false;
+  table($("mine"), [["Date","Push-ups","Curl-ups"], ...mine.map(x => [day(x.at), x.push, x.curl])]);
+  const boss = (await fb.getDoc(fb.doc(db,"admins",user.uid))).exists();
+  $("team").hidden = !boss; if(!boss) return;
+  teamRows = await load(all);
+  const by = {}; teamRows.forEach(x => (by[x.uid] ??= []).push(x));
+  table($("board"), [["Cadet","Best push-ups","Best curl-ups","Last"], ...Object.values(by).map(l => [l[0].name, Math.max(...l.map(x => x.push)), Math.max(...l.map(x => x.curl)), day(l[0].at)]).sort((a,b) => b[1]+b[2]-a[1]-a[2])]);
+}
+$("csv").onclick = () => {
+  const clean = v => `"${String(v).replace(/^[=+@-]/,"'$&").replaceAll('"','""')}"`;
+  const csv = ["name,date,push_ups,curl_ups", ...teamRows.map(x => [x.name,day(x.at),x.push,x.curl].map(clean).join(","))].join("\n");
+  Object.assign(document.createElement("a"), {href:URL.createObjectURL(new Blob([csv],{type:"text/csv"})), download:"team.csv"}).click();
+};
+async function startAccounts(){
+  if(!firebaseConfig.apiKey){ $("who").textContent = "Accounts are not set up yet, so results are not saved."; return; }
+  const [app, au, fs] = await Promise.all(["app","auth","firestore"].map(n => import(`https://www.gstatic.com/firebasejs/10.12.2/firebase-${n}.js`)));
+  const a = app.initializeApp(firebaseConfig); auth = au.getAuth(a); db = fs.getFirestore(a); fb = fs; $("app").hidden = true;
+  const creds = () => [auth, $("user").value.trim().toLowerCase() + "@ptteam.invalid", $("pass").value];
+  const run = f => f(...creds()).catch(e => $("who").textContent = e.message);
+  $("signin").onclick = () => run(au.signInWithEmailAndPassword);
+  $("signup").onclick = () => run(au.createUserWithEmailAndPassword);
+  $("signout").onclick = () => au.signOut(auth).then(() => location.reload());
+  au.onAuthStateChanged(auth, u => {
+    user = u; $("login").hidden = !!u; $("app").hidden = !u; $("signout").hidden = !u;
+    if(!u) return;
+    const label = u.email.split("@")[0];
+    $("who").textContent = `Signed in as ${label}. ID: ${u.uid}`; $("name").value = label;
+    refresh().catch(e => say(e.message));
+  });
+}
+startAccounts().catch(e => $("who").textContent = "Accounts failed to load: " + e.message);
+</script></body></html>
