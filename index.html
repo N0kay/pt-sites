@@ -67,11 +67,22 @@ async function loadPose(){
   return PoseLandmarker.createFromOptions(f, {baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"}, runningMode:"VIDEO", numPoses:1});
 }
 
+// keep the screen on from Start until both events are done
+let lock = null, keepOn = false;
+async function wake(){
+  if(!keepOn || (lock && !lock.released) || document.visibilityState !== "visible") return;
+  try{ lock = await navigator.wakeLock.request("screen"); }
+  catch(e){ $("who").textContent = "Could not keep the screen on. Set your phone's auto-lock to Never for now."; }
+}
+document.addEventListener("visibilitychange", wake);
+function release(){ keepOn = false; lock?.release(); lock = null; }
+
 $("start").onclick = async () => {
   if(!$("name").value.trim() || !$("ok").checked) return say("Enter your name and check the box first.");
   if(done.push && done.curl){ done = {}; files = []; $("videos").replaceChildren(); }
   const kind = done.push ? "curl" : done.curl ? "push" : $("first").value;
   $("start").disabled = $("first").disabled = true; $("results").hidden = true;
+  keepOn = true; wake();
   audio.muted = true; const unlock = audio.play(); // lets phones play it after the countdown
   try{
     await unlock; audio.pause(); audio.currentTime = 0; audio.muted = false;
@@ -82,7 +93,7 @@ $("start").onclick = async () => {
     $("event").textContent = NAMES[kind]; $("count").textContent = 0;
   }catch(e){
     stream?.getTracks().forEach(t => t.stop());
-    $("start").disabled = false;
+    $("start").disabled = false; release();
     return say(`Could not start: ${e.name}: ${e.message}`);
   }
   R = {kind, reps:0, lightning:0, viol:[], state:"ready", last:null, bad:0, spoiled:false, frames:[], snap:0, baseHip:null, lightAt:0, on:true};
@@ -235,7 +246,7 @@ async function finish(why){
   text = `Cadet: ${$("name").value.trim()}\nDate: ${new Date().toLocaleDateString()}\n` +
     [push, curl].map(x => `${NAMES[x.kind]}: ${x.reps}${x.lightning ? ` (+${x.lightning} lightning)` : ""}. Violations: ${x.viol.join("; ") || "none"}`).join("\n") +
     `\n\nPlan\n${advice("Push-ups", push.reps)}\n${advice("Curl-ups", curl.reps)}`;
-  $("summary").textContent = text; $("results").hidden = false;
+  $("summary").textContent = text; $("results").hidden = false; release();
   $("start").textContent = "Start again"; $("first").disabled = false; say("Both events done.");
   await save();
 }
